@@ -1,8 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:5008";
+function normalizeApiBaseUrl(value) {
+  const raw = String(value ?? "").trim();
+
+  if (!raw) {
+    if (import.meta.env.DEV) {
+      return "http://localhost:5008";
+    }
+
+    return "/sg-awards/api";
+  }
+
+  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(raw) || raw.startsWith("//")) {
+    return raw.replace(/\/+$/, "");
+  }
+
+  if (raw.startsWith("/")) {
+    return raw.replace(/\/+$/, "");
+  }
+
+  return `http://${raw.replace(/\/+$/, "")}`;
+}
+
+const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 const STATUS_LABELS = {
   queued: "Queued",
@@ -730,6 +751,7 @@ export default function App() {
         status: res.data.status,
       });
     } catch (uploadError) {
+      console.log("uploadError--- >", uploadError);
       setUploading(false);
       setError(
         uploadError?.response?.data?.error || "Upload failed. Please try again."
