@@ -9,7 +9,7 @@ function normalizeApiBaseUrl(value) {
       return "http://localhost:5008";
     }
 
-    return "/sg-awards/api";
+    return "/sg-api";
   }
 
   if (/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(raw) || raw.startsWith("//")) {
