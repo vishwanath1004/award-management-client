@@ -1,29 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import axios from "axios";
-
-function normalizeApiBaseUrl(value) {
-  const raw = String(value ?? "").trim();
-
-  if (!raw) {
-    if (import.meta.env.DEV) {
-      return "http://localhost:5008";
-    }
-
-    return "/sg-api";
-  }
-
-  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(raw) || raw.startsWith("//")) {
-    return raw.replace(/\/+$/, "");
-  }
-
-  if (raw.startsWith("/")) {
-    return raw.replace(/\/+$/, "");
-  }
-
-  return `http://${raw.replace(/\/+$/, "")}`;
-}
-
-const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+import apiClient from "./api/httpClient";
+import { API_BASE_URL } from "./config/apiConfig";
+import useAuth from "./auth/useAuth";
+import LoginPage from "./components/LoginPage";
+import ConfirmDialog from "./components/ConfirmDialog";
 
 const STATUS_LABELS = {
   queued: "Queued",
@@ -614,7 +594,9 @@ function TranslatePanel({
 }
 
 export default function App() {
+  const { isAuthenticated, logout } = useAuth();
   const [activeTab, setActiveTab] = useState("evaluate");
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   // Evaluation state
   const [file, setFile] = useState(null);
@@ -637,6 +619,48 @@ export default function App() {
   const [translatedDownloadUrl, setTranslatedDownloadUrl] = useState("");
 
   const pollRef = useRef(null);
+
+  const resetAppState = () => {
+    stopPolling();
+    setFile(null);
+    setUploading(false);
+    setJob(null);
+    setReviewed([]);
+    setError("");
+    setTranslateSourceFile(null);
+    setTranslatedDownloadName("translated_for_evaluation.csv");
+    setTranslateUploading(false);
+    setTranslateError("");
+    setTranslatedRows([]);
+    setTranslatedLanguages([]);
+    setTranslatedCellCount(0);
+    setTranslatedCsv("");
+    setTranslatedDownloadUrl("");
+    setActiveTab("evaluate");
+  };
+
+  const handleLogout = () => {
+    setShowLogoutConfirm(true);
+  };
+
+  const confirmLogout = () => {
+    setShowLogoutConfirm(false);
+    resetAppState();
+    logout();
+  };
+
+  const cancelLogout = () => {
+    setShowLogoutConfirm(false);
+  };
+
+  const handleApiError = (error) => {
+    if (error?.isSessionExpired) {
+      resetAppState();
+      return true;
+    }
+
+    return false;
+  };
 
   const downloadUrl = useMemo(() => {
     if (!job?.id) {
@@ -682,7 +706,7 @@ export default function App() {
 
     const pollStatus = async () => {
       try {
-        const statusRes = await axios.get(`${API_BASE_URL}/jobs/${job.id}`);
+        const statusRes = await apiClient.get(`/jobs/${job.id}`);
         if (cancelled) {
           return;
         }
@@ -691,9 +715,7 @@ export default function App() {
         setJob(nextJob);
 
         if (nextJob.status === "completed") {
-          const resultsRes = await axios.get(
-            `${API_BASE_URL}/jobs/${job.id}/results`
-          );
+          const resultsRes = await apiClient.get(`/jobs/${job.id}/results`);
 
           if (!cancelled) {
             const reviewedRows = resultsRes.data.reviewed || [];
@@ -714,6 +736,10 @@ export default function App() {
 
         pollRef.current = setTimeout(pollStatus, 2000);
       } catch (pollError) {
+        if (handleApiError(pollError)) {
+          return;
+        }
+
         if (!cancelled) {
           setError(pollError?.response?.data?.error || "Failed to load job.");
           setUploading(false);
@@ -744,14 +770,17 @@ export default function App() {
     setReviewed([]);
 
     try {
-      const res = await axios.post(`${API_BASE_URL}/upload`, formData);
+      const res = await apiClient.post("/upload", formData);
 
       setJob({
         id: res.data.jobId,
         status: res.data.status,
       });
     } catch (uploadError) {
-      console.log("uploadError--- >", uploadError);
+      if (handleApiError(uploadError)) {
+        return;
+      }
+
       setUploading(false);
       setError(
         uploadError?.response?.data?.error || "Upload failed. Please try again."
@@ -777,7 +806,7 @@ export default function App() {
     setTranslatedCsv("");
 
     try {
-      const res = await axios.post(`${API_BASE_URL}/translate`, formData);
+      const res = await apiClient.post("/translate", formData);
       const nextRows = res.data.translatedRows || res.data.translated || [];
 
       setTranslatedRows(nextRows);
@@ -789,6 +818,10 @@ export default function App() {
           buildTranslatedDownloadName(translateSourceFile?.name)
       );
     } catch (translateUploadError) {
+      if (handleApiError(translateUploadError)) {
+        return;
+      }
+
       setTranslatedRows([]);
       setTranslatedLanguages([]);
       setTranslatedCsv("");
@@ -802,12 +835,30 @@ export default function App() {
     }
   };
 
+  if (!isAuthenticated) {
+    return <LoginPage />;
+  }
+
   return (
     <div style={styles.page}>
       <div style={styles.shell}>
-      <div style={styles.header}>
-        <h1 style={{ margin: 0 }}>Shikshagraha award Nomination Evaluation</h1>
-      </div>
+        <div style={styles.header}>
+          <div style={{ ...styles.row, justifyContent: "space-between" }}>
+            <h1 style={{ margin: 0 }}>Shikshagraha award Nomination Evaluation</h1>
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                ...styles.button,
+                background: "#fff",
+                color: "#1d4ed8",
+                borderColor: "#93c5fd",
+              }}
+            >
+              Logout
+            </button>
+          </div>
+        </div>
 
         <div style={styles.tabs} role="tablist" aria-label="Evaluation tabs">
           <button
@@ -871,6 +922,16 @@ export default function App() {
           />
         )}
       </div>
+
+      <ConfirmDialog
+        open={showLogoutConfirm}
+        title="Log out of SG Awards?"
+        message="You'll need to sign in again to access the evaluation dashboard."
+        confirmLabel="Logout"
+        cancelLabel="Cancel"
+        onConfirm={confirmLogout}
+        onCancel={cancelLogout}
+      />
     </div>
   );
 }
