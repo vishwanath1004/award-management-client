@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import apiClient from "./api/httpClient";
-import { API_BASE_URL } from "./config/apiConfig";
 import useAuth from "./auth/useAuth";
 import LoginPage from "./components/LoginPage";
 import ConfirmDialog from "./components/ConfirmDialog";
@@ -303,7 +302,8 @@ function EvaluatePanel({
   job,
   reviewed,
   error,
-  downloadUrl,
+  downloadWorkbook,
+  downloadingWorkbook,
 }) {
   const jobStatus = job?.status ? STATUS_LABELS[job.status] || job.status : "";
   const progressPercent =
@@ -333,9 +333,14 @@ function EvaluatePanel({
         </button>
 
         {job?.id && job.status === "completed" && (
-          <a href={downloadUrl} target="_blank" rel="noreferrer">
-            Download workbook
-          </a>
+          <button
+            type="button"
+            onClick={downloadWorkbook}
+            disabled={downloadingWorkbook}
+            style={styles.button}
+          >
+            {downloadingWorkbook ? "Downloading..." : "Download workbook"}
+          </button>
         )}
       </div>
 
@@ -617,6 +622,7 @@ export default function App() {
   const [translatedCellCount, setTranslatedCellCount] = useState(0);
   const [translatedCsv, setTranslatedCsv] = useState("");
   const [translatedDownloadUrl, setTranslatedDownloadUrl] = useState("");
+  const [downloadingWorkbook, setDownloadingWorkbook] = useState(false);
 
   const pollRef = useRef(null);
 
@@ -662,13 +668,40 @@ export default function App() {
     return false;
   };
 
-  const downloadUrl = useMemo(() => {
+  const downloadWorkbook = async () => {
     if (!job?.id) {
-      return "";
+      return;
     }
 
-    return `${API_BASE_URL}/jobs/${job.id}/download`;
-  }, [job?.id]);
+    setDownloadingWorkbook(true);
+
+    try {
+      const res = await apiClient.get(`/jobs/${job.id}/download`, {
+        responseType: "blob",
+      });
+
+      const disposition = res.headers?.["content-disposition"] || "";
+      const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+      const filename = filenameMatch
+        ? filenameMatch[1]
+        : `reviewed_responses_${job.id}.xlsx`;
+
+      const blobUrl = URL.createObjectURL(res.data);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = filename;
+      link.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch (downloadError) {
+      if (handleApiError(downloadError)) {
+        return;
+      }
+
+      setError("Download failed. Please try again.");
+    } finally {
+      setDownloadingWorkbook(false);
+    }
+  };
 
   useEffect(() => {
     if (translatedDownloadUrl) {
@@ -895,7 +928,8 @@ export default function App() {
             job={job}
             reviewed={reviewed}
             error={error}
-            downloadUrl={downloadUrl}
+            downloadWorkbook={downloadWorkbook}
+            downloadingWorkbook={downloadingWorkbook}
           />
         ) : (
           <TranslatePanel
